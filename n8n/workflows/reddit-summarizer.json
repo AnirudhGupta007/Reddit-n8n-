@@ -1,0 +1,222 @@
+{
+  "name": "Reddit Scraper + Gemini Summary",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "reddit-summary",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "reddit-summary"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "keyword",
+              "name": "keyword",
+              "value": "={{ $json.body.keyword }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-keyword",
+      "name": "Set Keyword",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.reddit.com/search.json?q={{ encodeURIComponent($json.keyword) }}&sort=relevance&limit=10&t=month",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n-reddit-scraper/1.0"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "fetch-posts",
+      "name": "Fetch Reddit Posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 180]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.reddit.com/search.json?q={{ encodeURIComponent($json.keyword) }}&sort=relevance&limit=10&t=month&type=comment",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n-reddit-scraper/1.0"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "fetch-comments",
+      "name": "Fetch Reddit Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 420]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst data = items[0].json;\nconst posts = (data.data?.children || []).map(child => ({\n  title: child.data.title || '',\n  subreddit: child.data.subreddit_name_prefixed || '',\n  score: child.data.score || 0,\n  text: (child.data.selftext || '').substring(0, 500),\n  url: 'https://reddit.com' + (child.data.permalink || ''),\n  num_comments: child.data.num_comments || 0\n}));\nreturn [{ json: { posts } }];"
+      },
+      "id": "parse-posts",
+      "name": "Parse Posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst data = items[0].json;\nconst comments = (data.data?.children || []).map(child => ({\n  body: (child.data.body || '').substring(0, 500),\n  subreddit: child.data.subreddit_name_prefixed || '',\n  score: child.data.score || 0,\n  link_title: child.data.link_title || ''\n}));\nreturn [{ json: { comments } }];"
+      },
+      "id": "parse-comments",
+      "name": "Parse Comments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 420]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "merge-data",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [1180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst posts = items[0].json.posts || [];\nconst comments = items[0].json.comments || (items[1] ? items[1].json.comments : []);\n\nconst keyword = $('Set Keyword').first().json.keyword;\n\nlet postsText = posts.map((p, i) => \n  `${i+1}. [${p.subreddit}] \"${p.title}\" (score: ${p.score}, comments: ${p.num_comments})\\n   ${p.text}`\n).join('\\n\\n');\n\nlet commentsText = comments.map((c, i) => \n  `${i+1}. [${c.subreddit}] Re: \"${c.link_title}\" (score: ${c.score})\\n   ${c.body}`\n).join('\\n\\n');\n\nconst prompt = `You are an expert Reddit analyst. A user searched Reddit for \"${keyword}\".\n\nBelow are the top ${posts.length} posts and top ${comments.length} comments found.\n\nProvide a comprehensive, well-structured summary covering:\n1. **Main Themes** - What are people primarily discussing?\n2. **Key Opinions & Consensus** - What do most people agree on?\n3. **Recommendations** - Any tools, products, or advice frequently mentioned?\n4. **Controversies** - Any disagreements or debates?\n5. **Key Takeaways** - 3-5 bullet points summarizing the most important insights.\n\nFormat your response in clean markdown.\n\n---\nTOP POSTS:\n${postsText || 'No posts found.'}\n\n---\nTOP COMMENTS:\n${commentsText || 'No comments found.'}`;\n\nreturn [{ json: { prompt, keyword, postCount: posts.length, commentCount: comments.length } }];"
+      },
+      "id": "build-prompt",
+      "name": "Build Gemini Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $env.GEMINI_API_KEY }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $json.prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 4096 } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "gemini-api",
+      "name": "Gemini API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1620, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst response = items[0].json;\nconst promptData = $('Build Gemini Prompt').first().json;\n\nlet summary = 'No summary generated.';\ntry {\n  summary = response.candidates[0].content.parts[0].text;\n} catch(e) {\n  summary = 'Error: Could not parse Gemini response. ' + JSON.stringify(response).substring(0, 500);\n}\n\nreturn [{ json: {\n  summary,\n  keyword: promptData.keyword,\n  postCount: promptData.postCount,\n  commentCount: promptData.commentCount,\n  timestamp: new Date().toISOString()\n} }];"
+      },
+      "id": "extract-summary",
+      "name": "Extract Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1840, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [{ "node": "Set Keyword", "type": "main", "index": 0 }]
+      ]
+    },
+    "Set Keyword": {
+      "main": [
+        [
+          { "node": "Fetch Reddit Posts", "type": "main", "index": 0 },
+          { "node": "Fetch Reddit Comments", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Fetch Reddit Posts": {
+      "main": [
+        [{ "node": "Parse Posts", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Reddit Comments": {
+      "main": [
+        [{ "node": "Parse Comments", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Posts": {
+      "main": [
+        [{ "node": "Merge", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Comments": {
+      "main": [
+        [{ "node": "Merge", "type": "main", "index": 1 }]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [{ "node": "Build Gemini Prompt", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Gemini Prompt": {
+      "main": [
+        [{ "node": "Gemini API", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gemini API": {
+      "main": [
+        [{ "node": "Extract Summary", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2026-03-08T00:00:00.000Z",
+  "versionId": "1"
+}
