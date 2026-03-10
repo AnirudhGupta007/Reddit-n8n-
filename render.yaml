@@ -17,7 +17,5 @@ services:
         sync: false
       - key: GENERIC_TIMEZONE
         value: UTC
-      - key: N8N_RUNNERS_ENABLED
-        value: "true"
       - key: N8N_BLOCK_ENV_ACCESS_IN_NODE
         value: "false"
